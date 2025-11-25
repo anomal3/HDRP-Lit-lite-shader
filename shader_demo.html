@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rotating Shader Demo</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background-color: #222;
+            color: white;
+        }
+        
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        
+        canvas {
+            border: 1px solid #555;
+            display: block;
+            margin: 20px auto;
+        }
+        
+        .controls {
+            text-align: center;
+            margin: 20px 0;
+        }
+        
+        .control-group {
+            margin: 10px;
+            display: inline-block;
+            vertical-align: top;
+            width: 200px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 5px;
+        }
+        
+        input[type="range"] {
+            width: 100%;
+        }
+        
+        .value-display {
+            font-size: 0.9em;
+            color: #aaa;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Rotating Shader Demo</h1>
+        <canvas id="glCanvas" width="600" height="400"></canvas>
+        
+        <div class="controls">
+            <div class="control-group">
+                <label for="rotation">Rotation Angle</label>
+                <input type="range" id="rotation" min="0" max="6.28" step="0.01" value="0">
+                <div class="value-display" id="rotation-value">0.00 rad</div>
+            </div>
+            
+            <div class="control-group">
+                <label for="pattern">Pattern Type</label>
+                <select id="pattern">
+                    <option value="0">Simple Gradient</option>
+                    <option value="1">Rotating Stripes</option>
+                    <option value="2">Rotating Circles</option>
+                </select>
+            </div>
+            
+            <div class="control-group">
+                <label for="animation">Auto-Rotate</label>
+                <input type="checkbox" id="animation">
+            </div>
+        </div>
+        
+        <div style="text-align: center; margin-top: 20px;">
+            <p>Adjust the rotation slider to control the shader rotation directly.</p>
+            <p>Enable auto-rotation to see animated rotation.</p>
+        </div>
+    </div>
+
+    <script>
+        // Vertex shader source
+        const vsSource = `#version 300 es
+            in vec4 a_position;
+            in vec2 a_texCoord;
+            
+            out vec2 v_texCoord;
+            
+            void main() {
+                gl_Position = a_position;
+                v_texCoord = a_texCoord;
+            }
+        `;
+
+        // Fragment shader source
+        const fsSource = `#version 300 es
+            precision highp float;
+            
+            in vec2 v_texCoord;
+            out vec4 FragColor;
+            
+            uniform float u_time;
+            uniform vec2 u_resolution;
+            uniform float u_rotation;
+            uniform vec3 u_color1;
+            uniform vec3 u_color2;
+            uniform int u_pattern;
+            
+            // Function to rotate UV coordinates
+            vec2 rotate(vec2 uv, float angle) {
+                float s = sin(angle);
+                float c = cos(angle);
+                mat2 rot = mat2(c, -s, s, c);
+                return rot * uv;
+            }
+            
+            void main() {
+                // Normalize coordinates to 0-1 range
+                vec2 uv = v_texCoord;
+                
+                // Center coordinates (-0.5 to 0.5)
+                vec2 centered = uv - 0.5;
+                
+                // Apply rotation based on uniform parameter
+                vec2 rotated = rotate(centered, u_rotation);
+                
+                vec3 color = vec3(0.0);
+                
+                // Different patterns based on u_pattern uniform
+                if(u_pattern == 0) {
+                    // Simple color based on rotated coordinates
+                    color = mix(u_color1, u_color2, abs(rotated.x) + abs(rotated.y));
+                }
+                else if(u_pattern == 1) {
+                    // Rotating stripes pattern
+                    float stripe = sin(rotated.x * 20.0) * 0.5 + 0.5;
+                    color = mix(u_color1, u_color2, stripe);
+                }
+                else if(u_pattern == 2) {
+                    // Rotating circles pattern
+                    float radius = length(rotated);
+                    float circle = sin(radius * 30.0 - u_time * 2.0) * 0.5 + 0.5;
+                    color = mix(u_color1, u_color2, circle);
+                }
+                
+                FragColor = vec4(color, 1.0);
+            }
+        `;
+
+        // Initialize WebGL
+        function initWebGL() {
+            const canvas = document.getElementById('glCanvas');
+            const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+            
+            if (!gl) {
+                alert('WebGL not supported in your browser!');
+                return null;
+            }
+            
+            // Compile shader
+            function compileShader(source, type) {
+                const shader = gl.createShader(type);
+                gl.shaderSource(shader, source);
+                gl.compileShader(shader);
+                
+                if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    console.error('Shader compilation error:', gl.getShaderInfoLog(shader));
+                    gl.deleteShader(shader);
+                    return null;
+                }
+                
+                return shader;
+            }
+            
+            const vertexShader = compileShader(vsSource, gl.VERTEX_SHADER);
+            const fragmentShader = compileShader(fsSource, gl.FRAGMENT_SHADER);
+            
+            // Create shader program
+            const shaderProgram = gl.createProgram();
+            gl.attachShader(shaderProgram, vertexShader);
+            gl.attachShader(shaderProgram, fragmentShader);
+            gl.linkProgram(shaderProgram);
+            
+            if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+                console.error('Shader program linking error:', gl.getProgramInfoLog(shaderProgram));
+                return null;
+            }
+            
+            gl.useProgram(shaderProgram);
+            
+            // Create a quad (two triangles) that covers the entire canvas
+            const vertices = new Float32Array([
+                -1, -1, 0, 0,  // Bottom-left
+                 1, -1, 1, 0,  // Bottom-right
+                -1,  1, 0, 1,  // Top-left
+                 1,  1, 1, 1   // Top-right
+            ]);
+            
+            const vertexBuffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+            
+            // Position attribute
+            const positionAttrib = gl.getAttribLocation(shaderProgram, 'a_position');
+            gl.enableVertexAttribArray(positionAttrib);
+            gl.vertexAttribPointer(positionAttrib, 2, gl.FLOAT, false, 16, 0);
+            
+            // Texture coordinate attribute
+            const texCoordAttrib = gl.getAttribLocation(shaderProgram, 'a_texCoord');
+            gl.enableVertexAttribArray(texCoordAttrib);
+            gl.vertexAttribPointer(texCoordAttrib, 2, gl.FLOAT, false, 16, 8);
+            
+            return {
+                gl: gl,
+                program: shaderProgram,
+                startTime: Date.now()
+            };
+        }
+
+        // Render function
+        function render(context) {
+            const gl = context.gl;
+            const program = context.program;
+            
+            gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+            gl.clearColor(0.0, 0.0, 0.0, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            
+            // Get uniform locations
+            const timeUniform = gl.getUniformLocation(program, 'u_time');
+            const resolutionUniform = gl.getUniformLocation(program, 'u_resolution');
+            const rotationUniform = gl.getUniformLocation(program, 'u_rotation');
+            const color1Uniform = gl.getUniformLocation(program, 'u_color1');
+            const color2Uniform = gl.getUniformLocation(program, 'u_color2');
+            const patternUniform = gl.getUniformLocation(program, 'u_pattern');
+            
+            // Set uniforms
+            const currentTime = (Date.now() - context.startTime) / 1000;
+            gl.uniform1f(timeUniform, currentTime);
+            
+            gl.uniform2f(resolutionUniform, gl.canvas.width, gl.canvas.height);
+            
+            // Get rotation value from slider or animate if checkbox is checked
+            const rotationSlider = document.getElementById('rotation');
+            const animationCheckbox = document.getElementById('animation');
+            let rotation = parseFloat(rotationSlider.value);
+            
+            if (animationCheckbox.checked) {
+                rotation += currentTime; // Add time for animation
+            }
+            
+            gl.uniform1f(rotationUniform, rotation);
+            
+            // Set colors (you could make these adjustable too)
+            gl.uniform3f(color1Uniform, 0.2, 0.4, 0.8); // Blueish
+            gl.uniform3f(color2Uniform, 0.8, 0.3, 0.1); // Reddish
+            
+            // Set pattern type
+            const patternSelect = document.getElementById('pattern');
+            gl.uniform1i(patternUniform, parseInt(patternSelect.value));
+            
+            // Draw the quad
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            
+            requestAnimationFrame(() => render(context));
+        }
+
+        // Initialize and start rendering
+        window.onload = function() {
+            const context = initWebGL();
+            if (context) {
+                render(context);
+                
+                // Update rotation value display
+                const rotationSlider = document.getElementById('rotation');
+                const rotationValueDisplay = document.getElementById('rotation-value');
+                
+                rotationSlider.addEventListener('input', function() {
+                    rotationValueDisplay.textContent = parseFloat(this.value).toFixed(2) + ' rad';
+                });
+                
+                // Initialize display
+                rotationValueDisplay.textContent = '0.00 rad';
+            }
+        };
+    </script>
+</body>
+</html>
